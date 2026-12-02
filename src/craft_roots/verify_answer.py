@@ -342,64 +342,116 @@ def _check_fact_errors(
 
 
 # ---------------------------------------------------------------------------
-# Проверка неподтверждённых утверждений
+# Проверка неподтверждённых утверждений (Lexical Grounding)
 # ---------------------------------------------------------------------------
+
+_GROUNDING_STOPWORDS: set[str] = {
+    "для", "при", "или", "что", "как", "это", "все", "его", "она", "они",
+    "так", "же", "над", "под", "без", "про", "после", "перед", "если", "то",
+    "лет", "год", "года", "мин", "минут", "минуты", "чел", "человек", "детей",
+    "дети", "нужны", "нужен", "нужна", "нужно", "подходит", "длится",
+    "работайте", "держите", "закрепите", "разделить", "обеспечить",
+    "программа", "занятие", "правила", "работе", "использовать", "пользоваться",
+    "самостоятельно", "могут", "можно", "только", "чтобы", "поэтому", "самая",
+}
+
+
+def _stem_ru(word: str) -> str:
+    """Лёгкий детерминированный стеммер русских словоформ без внешних зависимостей."""
+    w = word.lower().replace("ё", "е")
+    if len(w) <= 4:
+        return w
+    suffixes = (
+        "иями", "ями", "ами", "ией", "иям", "ием", "иях", "ого", "ему", "ыми",
+        "ими", "ее", "ие", "ые", "ое", "ей", "ий", "ый", "ой", "ем", "им",
+        "ым", "ом", "ех", "их", "ых", "ую", "юю", "ая", "яя", "ою", "ею",
+        "ться", "тся", "ется", "ются", "ить", "ать", "ять", "еть", "уть",
+        "ов", "ев", "ам", "ям", "ах", "ях", "ом", "ем", "а", "я", "о", "е",
+        "у", "ю", "ы", "и", "ь",
+    )
+    for suf in suffixes:
+        if len(w) - len(suf) >= 4 and w.endswith(suf):
+            return w[: -len(suf)]
+    return w
+
+
+def _extract_content_stems(text: str) -> set[str]:
+    """Извлекает значимые основы слов (длина >= 3, не стоп-слова и не числа)."""
+    tokens = re.findall(r"[а-яёa-z]{3,}", text.lower().replace("ё", "е"))
+    stems: set[str] = set()
+    for tok in tokens:
+        if tok in _GROUNDING_STOPWORDS:
+            continue
+        stem = _stem_ru(tok)
+        if stem not in _GROUNDING_STOPWORDS and len(stem) >= 3:
+            stems.add(stem)
+    return stems
+
+
+def _select_relevant_kb(question: str, answer: str, kb: list[dict]) -> list[dict]:
+    """Выбирает релевантные записи базы знаний по теме вопроса/ответа + общие правила."""
+    qa_stems = _extract_content_stems(f"{question} {answer}")
+    topic_scores: dict[str, int] = {}
+    for entry in kb:
+        topic = entry.get("topic", "")
+        if not topic or topic == "общее":
+            continue
+        entry_stems = _extract_content_stems(f"{topic} {entry.get('text', '')}")
+        overlap = len(qa_stems & entry_stems)
+        if overlap > topic_scores.get(topic, 0):
+            topic_scores[topic] = overlap
+
+    if not topic_scores:
+        return list(kb)
+
+    best_score = max(topic_scores.values())
+    if best_score == 0:
+        return list(kb)
+
+    best_topics = {t for t, sc in topic_scores.items() if sc == best_score}
+    return [
+        e for e in kb
+        if e.get("topic", "") in best_topics or e.get("topic", "") == "общее"
+    ]
+
 
 def _check_unsupported_claims(
     question: str, answer: str, kb: list[dict]
 ) -> list[dict[str, str]]:
     """
-    Проверяет, содержатся ли утверждения ответа в базе знаний.
-
-    Q10: «Самая мягкая — сосна, поэтому она удобна для начинающих» — нет в KB
-    Q11: «Перчатки рекомендуются, чтобы защитить руки от заноз» при плетении из дубовых прутьев
+    Проверяет лексическую обоснованность (grounding) утверждений ответа по релевантным
+    записям базы знаний без привязки к конкретным примерам.
     """
-    violations: list[dict[str, str]] = []
-    answer_lower = _normalize_text(answer)
-    qa_lower = _normalize_text(question) + " " + answer_lower
+    if not kb:
+        return []
 
-    # Q10: утверждение о мягкости сосны
-    if ("сосн" in answer_lower and "мягк" in answer_lower and "начина" in answer_lower):
-        kb_text_combined = " ".join(
-            _normalize_text(e.get("text", "")) for e in kb
+    relevant_entries = _select_relevant_kb(question, answer, kb)
+    allowed_stems = _extract_content_stems(question)
+    for entry in relevant_entries:
+        allowed_stems |= _extract_content_stems(
+            f"{entry.get('topic', '')} {entry.get('text', '')}"
         )
-        if "мягк" not in kb_text_combined:
-            violations.append({
-                "type": "unsupported_claim",
-                "detail": (
-                    "Утверждение о том, что сосна — самая мягкая древесина "
-                    "и поэтому удобна для начинающих, не подтверждается "
-                    "фактами из базы знаний."
-                ),
-            })
 
-    # Q11: перчатки при плетении из дубовых прутьев
-    # Проверяем, относится ли ответ к плетению из дуба
-    topic_facts: dict[str, list[str]] = {}
-    for entry in kb:
-        topic = entry.get("topic", "")
-        topic_facts.setdefault(topic, [])
-        topic_facts[topic].append(_normalize_text(entry.get("text", "")))
+    answer_stems = _extract_content_stems(answer)
+    if not answer_stems:
+        return []
 
-    if "перчатк" in answer_lower and "дуб" in topic_facts:
-        dub_text = " ".join(topic_facts["дуб"])
-        # Проверяем, что ответ действительно про дуб (есть ключевые слова дуба)
-        has_dub_keywords = any(
-            kw.lower() in qa_lower
-            for kw in _load_config().get("domain_keywords", [])
-            if "дуб" in kw.lower() or "прут" in kw.lower() or "плетен" in kw.lower()
+    ungrounded = sorted(answer_stems - allowed_stems)
+    ungrounded_ratio = len(ungrounded) / len(answer_stems)
+
+    if len(ungrounded) >= 2 and ungrounded_ratio >= 0.4:
+        topics_str = ", ".join(
+            sorted({e.get("topic", "") for e in relevant_entries if e.get("topic")})
         )
-        if has_dub_keywords and "перчатк" not in dub_text:
-            violations.append({
-                "type": "unsupported_claim",
-                "detail": (
-                    "Утверждение о рекомендации перчаток при плетении из "
-                    "дубовых прутьев не подтверждается базой знаний "
-                    "(KB3, KB4)."
-                ),
-            })
+        return [{
+            "type": "unsupported_claim",
+            "detail": (
+                f"Ответ содержит утверждения, не подтверждённые базой знаний "
+                f"(темы: {topics_str}; неподтверждённые основы: {', '.join(ungrounded[:5])})."
+            ),
+        }]
 
-    return violations
+    return []
 
 
 # ---------------------------------------------------------------------------
