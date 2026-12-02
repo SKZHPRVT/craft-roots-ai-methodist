@@ -146,3 +146,28 @@ class TestSyntheticCalculateMaterialsAndAB:
         out = capsys.readouterr().out
         assert "Base (0.50/0.40/0.10)" in out and "accuracy=100%" in out
         assert "Tools-heavy (0.40/0.30/0.30)" in out and "accuracy=80%" in out
+
+
+    def test_results_md_matches_actual_execution(self) -> None:
+        """Таблицы и метрики в RESULTS.md полностью совпадают с реальными результатами выполнения."""
+        results_md = (_ROOT / "RESULTS.md").read_text(encoding="utf-8")
+        kb = _DATASET["knowledge_base"]
+
+        # 1. Сверяем все 12 вердиктов Q1-Q12 с таблицей в RESULTS.md
+        for qa in _DATASET["qa_pairs"]:
+            actual = verify_answer(qa["question"], qa["answer"], kb)["verdict"]
+            assert actual == qa["expected"]
+            row = [ln for ln in results_md.splitlines() if ln.startswith(f"| {qa['id']}")][0]; assert actual in [c.strip() for c in row.split("|")]
+
+        # 2. Сверяем все 10 рекомендаций M1-M10 с таблицей в RESULTS.md
+        for q in _DATASET["recommendation_queries"]:
+            recs = recommend_program(q["params"], _CATALOG)
+            top = recs[0]["program_id"] if recs else "(пусто)"
+            row_m = [ln for ln in results_md.splitlines() if ln.startswith(f"| {q['id']}")][0]; assert top in [c.strip() for c in row_m.split("|")]
+
+        # 3. Сверяем расчёт материалов (включая опечатку 'Кора ели' и >20 чел.)
+        el = [prog for prog in _CATALOG if prog["id"] == "el_mozaika"][0]
+        assert calculate_materials(el, 25)["items"][0]["name"] == "Кора ели"
+        assert "Кора ели" in results_md
+        assert "12/12 (100%)" in results_md
+        assert "10/10 (100%)" in results_md
