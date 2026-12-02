@@ -37,7 +37,7 @@ pip install -r requirements.txt
 │       ├── calculate_materials.py # Расчёт материалов
 │       └── ab_evaluation.py     # A/B-сравнение конфигураций
 └── tests/
-    └── test_pipeline.py         # Полный набор тестов (89 тестов: 68 базовых + 21 синтетический/граничный)
+    └── test_pipeline.py         # Полный набор тестов (90 тестов: 68 базовых + 22 синтетических/граничных)
 ```
 
 ## Основные функции
@@ -103,7 +103,7 @@ python3 benchmark.py
 | verify_answer (Q1–Q12) | 12 | 12 | 100% |
 | recommend_program (M1–M10) | 10 | 10 | 100% |
 | calculate_materials | 5 × 3 | 15 | 100% |
-| **Юнит-тесты pytest** | **89** | **89** | **100%** |
+| **Юнит-тесты pytest** | **90** | **90** | **100%** |
 
 ## Конфигурация
 
