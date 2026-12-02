@@ -1,0 +1,13 @@
+[project]
+name = "craft-roots"
+version = "0.1.0"
+description = "Модуль интеллектуальной обработки данных цифровой образовательной платформы «Корни ремесла»"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+test = ["pytest>=8.0.0"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
